@@ -1,5 +1,7 @@
 # resilient-llm-router
 
+![python](https://img.shields.io/badge/python-3.10+-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![single file](https://img.shields.io/badge/single--file-router-orange)
+
 A single-file, dependency-light **failover router for LLM providers**. Point it at as many providers as you have keys for; it routes each call to the cheapest healthy one, fails over on errors, and *time-boxes* failures so a brief rate-limit spike doesn't permanently knock a provider out of rotation.
 
 Built to keep long-running autonomous agent pipelines alive on free and low-cost tiers, where rate limits and quota exhaustion are the norm, not the exception.
@@ -51,6 +53,16 @@ chat(messages)
 ```
 
 The disable table is `{provider: (reason, expiry_ts)}`. `expiry_ts=None` means permanent; any timestamp auto-re-enables the provider once the clock passes it. That one data-structure change is the difference between a pipeline that recovers and one that quietly degrades to its slowest model and never finishes.
+
+## What I learned operating this in production
+
+Every design choice in this router came from a specific failure that cost real time on a real run. Three that shaped the current version:
+
+- **One bad cached response will poison every subsequent retry.** A truncated Groq response (the model hit its output cap mid-JSON) got written to the cache as a "successful" string. Every retry then hit the cache, replayed the broken JSON, failed to parse, retried — *instantly*, because the cache returned in 1 ms. The fix: parse-failure must evict the cache key, and retry attempts must accept a `bypass_cache=True` flag. Naïve LRU caches are dangerous in failure paths.
+- **Cooldowns measured in seconds, with no escalation, do nothing.** A provider that's truly out of capacity will 429 every 7 seconds for an hour. Looping on a 7-second cooldown burns provider goodwill, log volume, and your sanity. The router now tracks consecutive 429s per provider and escalates to a 10-minute time-box after a threshold — and recognises `insufficient_quota` as a *permanent* (session) disable, not a temporary one.
+- **"Local fallback" is only a fallback if local actually works.** Falling back to a local 8B model on a memory-pressured Mac means 2-minute timeouts and silent failure, not "slow but fine." The router treats Ollama as a real first-class provider with its own pacing, its own timeout (`OLLAMA_TIMEOUT`), and its own failure accounting — and the recommendation is to deploy with a model that comfortably fits free RAM (`llama3.2:3b` over `llama3:8b` on a 16GB machine under load).
+
+The pattern across all three: **failure modes are first-class concerns, not exceptions.** Any abstraction that treats them as exceptions either degrades silently or hammers the wall.
 
 ## Configuration
 
