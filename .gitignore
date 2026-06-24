@@ -1,0 +1,10 @@
+.env
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.llm_cache.db
+__pycache__/
+*.pyc
+.venv/
+venv/

@@ -1,0 +1,4 @@
+requests>=2.31
+# Optional, only if you enable these providers:
+# groq>=0.9
+# openai>=1.30
